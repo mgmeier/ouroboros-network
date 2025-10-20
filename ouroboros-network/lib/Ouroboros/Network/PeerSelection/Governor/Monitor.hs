@@ -140,7 +140,7 @@ connections PeerSelectionActions{
                                 (EstablishedPeers.toMap establishedPeers)
       let demotions = asynchronousDemotions monitorStatus
       check (not (Map.null demotions))
-      let (demotedToWarm, demotedToCoolingOrCold) = Map.partition ((==PeerWarm) . fst) demotions
+      let (demotedToWarm, demotedToCoolingOrCold) = Map.partition ((==PeerWarm) . fst) demotions'
           (demotedToCold, demotedToCooling) = Map.partition ((==PeerCold) . fst) demotedToCoolingOrCold
           -- fuzz reconnect delays
           (aFuzz, stdGen')  = randomR (0.1, 10 :: Double) stdGen
