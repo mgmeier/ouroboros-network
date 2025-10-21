@@ -17,6 +17,7 @@ import Control.Monad.Class.MonadAsync
 import Control.Monad.Class.MonadFork (MonadFork)
 import Control.Monad.Class.MonadSTM
 import Control.Monad.Class.MonadThrow
+import Control.Monad.Class.MonadTime.SI (DiffTime)
 import Control.Monad.Class.MonadTimer.SI (MonadDelay, MonadTimer)
 import Data.ByteString.Lazy qualified as BL
 import Data.Functor (void)
@@ -32,6 +33,30 @@ import Ouroboros.Network.Server (isECONNABORTED)
 import Ouroboros.Network.Snocket (Snocket)
 import Ouroboros.Network.Snocket qualified as Snocket
 import Ouroboros.Network.Socket
+
+
+-- | We place an upper limit of `30s` on the time we wait on receiving an SDU.
+-- There is no upper bound on the time we wait when waiting for a new SDU.
+-- This makes it possible for miniprotocols to use timeouts that are larger
+-- than 30s or wait forever.  `30s` for receiving an SDU corresponds to
+-- a minimum speed limit of 17kbps.
+--
+-- ( 8      -- mux header length
+-- + 0xffff -- maximum SDU payload
+-- )
+-- * 8
+-- = 524_344 -- maximum bits in an SDU
+--
+--  524_344 / 30 / 1024 = 17kbps
+--
+sduTimeout :: DiffTime
+sduTimeout = 30
+
+-- | For handshake, we put a limit of `10s` for sending or receiving a single
+-- `MuxSDU`.
+--
+sduHandshakeTimeout :: DiffTime
+sduHandshakeTimeout = 10
 
 
 with :: forall fd addr vNumber vData m a b.
@@ -92,14 +117,15 @@ with sn makeBearer configureSock addr handshakeArgs versions k =
             let connThread = do
                   -- connection responder thread
                   let connId = ConnectionId addr remoteAddr
-                  bearer <- Mx.getBearer makeBearer (-1) sock' Nothing
+                  handshakeBearer <- Mx.getBearer makeBearer sduHandshakeTimeout sock' Nothing
                   configureSock sock' addr
-                  r <- runHandshakeServer bearer connId handshakeArgs versions
+                  r <- runHandshakeServer handshakeBearer connId handshakeArgs versions
                   case r of
                     Left (HandshakeProtocolLimit e) -> throwIO e
                     Left (HandshakeProtocolError e) -> throwIO e
                     Right HandshakeQueryResult {}   -> error "handshake query is not supported"
                     Right (HandshakeNegotiationResult (SomeResponderApplication app) vNumber vData) -> do
+                      bearer <- Mx.getBearer makeBearer sduTimeout sock' Nothing
                       mux <- Mx.new (toMiniProtocolInfos
                                       (runForkPolicy noBindForkPolicy (remoteAddress connId))
                                       app)
